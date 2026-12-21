@@ -37,12 +37,18 @@ On Linux, use `python3 -m venv .venv` and `.venv/bin/python` in the remaining st
 
 The Windows package includes both architectures, the two setup scripts, documentation and `SHA256SUMS.txt`. The source package uses an explicit file list and excludes compiled executables. Add new source files and documents to the appropriate list in `package.py` before packaging.
 
-To check the repository download from Windows PowerShell, run the following from the repository root and compare the result with `downloads/SHA256SUMS.txt`.
+The public Windows download is a single ZIP. Optional integrity verification: run the following in PowerShell from the repository root (or adjust the path to your downloaded ZIP).
 
 ```powershell
 Get-FileHash .\downloads\SetWall-v1.5.0-Windows.zip -Algorithm SHA256
 ```
 
-For a new version, update the version in `src/shared.h`, `src/setwall.rc`, `src/setwall.manifest`, `Install.cmd`, `package.py`, `test.py` and the docs. Rebuild, check the ZIP contents and update the download, its checksum and the README link together. Keep personal videos, FFmpeg, credentials, local caches and test output outside the repository.
+Expected SHA-256 for the published `SetWall-v1.5.0-Windows.zip`:
+
+```text
+5ee50720521fc0c6a89b0b26c6327fe15aefe94a424aba3925d305f17a293103
+```
+
+For a new version, update the version in `src/shared.h`, `src/setwall.rc`, `src/setwall.manifest`, `Install.cmd`, `package.py`, `test.py` and the docs. Rebuild, check the ZIP contents and update the download, this checksum and the download links in the README and user guide together. Keep personal videos, FFmpeg, credentials, local caches and test output outside the repository.
 
 Setup obtains FFmpeg separately from [Gyan](https://www.gyan.dev/ffmpeg/builds/) on x64 or [FFmpeg-Builds](https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/tag/latest) on ARM64. The installer checks downloaded archives against the provider's SHA-256 list. Local offline copies are supplied by the person installing SetWall. No FFmpeg binary is distributed in these packages.
