@@ -10,7 +10,7 @@ The executable files are unsigned. Follow your device's software policy. SetWall
 
 ## Install or update
 
-1. Download the [Windows ZIP](https://github.com/madh15206/Setwall/raw/refs/heads/main/downloads/SetWall-v1.5.0-Windows.zip). If you downloaded the whole repository, extract the Windows ZIP in `downloads` too. The installer in a source checkout requires a build first.
+1. [Download the ready-to-install Windows ZIP](https://github.com/madh15206/Setwall/raw/refs/heads/main/downloads/SetWall-v1.5.0-Windows.zip). Do not use GitHub’s **Code → Download ZIP** for installation; that is a source checkout and requires a build first.
 2. Extract the entire Windows ZIP into a new folder. Keep the `bin` directory and both command scripts together. Leave any existing installation in place.
 3. Run `Install.cmd`. To install with sign-in startup disabled, open Command Prompt in this folder and run `Install.cmd /nostartup`.
 4. Open a new Command Prompt from Start. Run the checks below.
