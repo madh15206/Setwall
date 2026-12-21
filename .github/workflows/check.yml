@@ -1,0 +1,46 @@
+name: Check SetWall
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: python3 -m venv .venv && .venv/bin/python -m pip install ziglang==0.14.1
+      - run: .venv/bin/python test.py
+      - run: .venv/bin/python build.py
+      - run: .venv/bin/python package.py
+      - uses: actions/upload-artifact@v7
+        with:
+          name: SetWall-test-binaries
+          path: bin/*/*.exe
+          if-no-files-found: error
+          retention-days: 1
+
+  cli:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-latest
+            arch: x64
+          - runner: windows-11-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: SetWall-test-binaries
+          path: bin
+      - run: python test.py --windows ${{ matrix.arch }}
