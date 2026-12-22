@@ -25,7 +25,8 @@ def windows(arch):
         raise SystemExit("Native smoke tests require Windows.")
     folder = ROOT / "bin" / arch
     command = str(folder / "setwall.exe")
-    for arg, expected in [("version", "SetWall 1.5.0 " + ("ARM64" if arch == "arm64" else "x64")),
+    for arg, expected in [("version", "SetWall 1.6.0 " + ("ARM64" if arch == "arm64" else "x64")),
+                          ("help", "High quality by default"),
                           ("help", "setwall benchmark idle"), ("help", "setwall doctor"),
                           ("help", "setwall startup on|off|status")]:
         result = subprocess.check_output([command, arg], text=True, timeout=15)
@@ -35,7 +36,7 @@ def windows(arch):
     # The uninstalled build normally has no tools/ffmpeg.exe beside it.
     check = subprocess.run([command, "doctor"], capture_output=True, text=True, timeout=20)
     print(check.stdout)
-    if check.returncode not in (0, 1) or "Windows build" not in check.stdout:
+    if check.returncode not in (0, 1) or "Windows build" not in check.stdout or "ffprobe.exe" not in check.stdout:
         raise RuntimeError("Diagnostics failed to run")
     status = subprocess.run([command, "startup", "status"], capture_output=True, text=True, timeout=15)
     if status.returncode not in (0, 1) or not any(s in status.stdout for s in (

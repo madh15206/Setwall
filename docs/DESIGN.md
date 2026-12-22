@@ -1,19 +1,21 @@
 # SetWall design
 
-[Overview](../README.md) · [User guide](INSTRUCTIONS.md) · [Development](DEVELOPMENT.md) · [Verification](TESTING.md)
+[Overview](../README.md) · [User guide](INSTRUCTIONS.md) · [Development](https://github.com/madh15206/Setwall/blob/main/docs/DEVELOPMENT.md) · [Verification](TESTING.md)
 
-SetWall 1.5 has two competing requirements. When the desktop is visible, playback should resume quickly. When apps cover it, the decoder should release its memory. A small monitor owns the standby image and can close the entire video process.
+SetWall 1.6 has two competing requirements. When the desktop is visible, playback should resume quickly. When apps cover it, the decoder should release its memory. A small monitor owns the standby image and can close the entire video process.
 
 ## Process boundaries
 
 ```mermaid
 flowchart LR
-    CLI["setwall.exe<br/>command"] -->|import| FF["FFmpeg<br/>temporary"]
+    CLI["SetWall command"] -->|inspect| Probe["FFprobe"]
+    Probe -->|size and rate| Options["Choose output"]
+    Options -->|cache miss| FF["FFmpeg"]
     FF -->|MP4 and BMP| Cache[("Local cache")]
     CLI -->|save selection| Cache
-    CLI -->|start or control| Watch["setwall.exe<br/>monitor"]
+    CLI -->|start or control| Watch["SetWall monitor"]
     Shell["Windows events"] --> Watch
-    Watch -->|hold, resume or unload| Video["setwall-video.exe<br/>Media Foundation"]
+    Watch -->|hold, resume or unload| Video["Media Foundation player"]
     Cache -->|MP4| Video
     Cache -->|still frame| Watch
     Watch -->|standby image| Desktop["Explorer desktop"]
@@ -23,6 +25,7 @@ flowchart LR
 | Component | Responsibilities | Lifetime |
 | --- | --- | --- |
 | CLI in `src/setwall.cpp` | Resolve the file, manage selection, send commands and collect metrics | One command |
+| FFprobe | Read source dimensions, rotation and frame rate on import or identify the cached profile after benchmarking | One inspection |
 | FFmpeg | Convert a new source or generate a missing still | One operation |
 | Monitor in `src/setwall.cpp` | Observe the desktop, own the still window and supervise the player | Until stop or session exit |
 | Player in `src/player.cpp` | Decode the cached MP4, loop silently and report playback events | While playing or briefly held |
@@ -32,12 +35,13 @@ The monitor and CLI share an executable. The separate player owns Media Foundati
 ## Import and cache
 
 1. `src/input_path.h` handles bare filenames. The CLI resolves Downloads only for imports, then falls back to the current directory. An explicit path bypasses that search.
-2. A session-local mutex serializes imports. The cache key covers the profile version, absolute path, file size and last-write timestamp. A cache hit skips video conversion. Standard and HQ have separate keys.
-3. FFmpeg runs at below-normal priority on a local file, with limited threads. It writes a silent H.264 MP4 to a temporary path. SetWall renames the file after successful conversion. A conversion failure leaves the prior selection intact.
-4. SetWall stores the selected key in `current.txt` via a temporary file and replacement. A 16-character hexadecimal key identifies a cached MP4. This saves disk space on repeated selections of the same unchanged file. It does not deduplicate identical files at different paths.
-5. `src/preview.h` extracts the first frame to a 24-bit BMP if missing. The monitor maps and validates this file while painting, then unmaps it.
+2. A session-local mutex serializes imports. FFprobe reads the first video stream excluding cover art with the same stream selector used for conversion. It runs as a short-lived process with a 20-second timeout. The CLI reads a bounded metadata record and removes the temporary file. Missing or malformed dimensions and unusable frame rates stop the import.
+3. `src/conversion.h` uses the reported average frame rate, falling back to the nominal value if the average is unavailable. It compares rational rates against 24, 30 and 60. A source just below a tier within the 1000/1001 range keeps its exact rate. A slower source keeps its own rate when no tier fits. Sizes are 1280 × 720, 1920 × 1080, 2560 × 1440 and 3840 × 2160, transposed for portrait video. Both dimensions must fit. An input below all tiers retains its dimensions within the largest box. Standard quarter-turn rotations are applied before choosing options. A single option is automatic.
+4. The cache key includes the conversion version, target box and exact rate, absolute path, file size and last-write timestamp. An unchanged selection reuses the cached MP4. Separate settings cannot accidentally reuse a 1.5 standard-quality copy. The existing selection format still works for resume and sign-in.
+5. FFmpeg runs at below-normal priority with limited threads and file-only protocols. It converts to a constant frame rate, scales down with Lanczos and produces a silent H.264 file with CRF 15, the slow preset, three reference frames and even dimensions. The renderer crops around the center. A temporary MP4 is renamed after successful conversion. Only then does SetWall replace the 16-character hexadecimal key in `current.txt`. A failed import leaves the previous selection intact.
+6. `src/preview.h` extracts the first frame to a 24-bit BMP if missing. The still fits inside 1920 × 1080 even for 4K video. That keeps the existing 6,500,000-byte validation limit and avoids retaining the decoder solely because the preview is too large. The monitor maps the file during painting, then unmaps it. The preview may differ from the last frame before standby.
 
-Both video profiles cap the output at 1920 × 1080 and 24 fps. The renderer center-crops to the display. The still follows the same framing. The preview represents the first frame of the cached loop, so it may differ from the frame that was on screen just before standby.
+FFprobe and the menus add no periodic work to the monitor or player. A benchmark checks the cached profile after it finishes sampling. It reports relative pixels per second separately from the measured average CPU and memory.
 
 ## When to unload
 
@@ -74,7 +78,7 @@ Playback uses Media Foundation's window rendering mode. Decoder callbacks post m
 
 | Location | Purpose |
 | --- | --- |
-| `%LOCALAPPDATA%\SetWall\bin` | Installed programs and `tools\ffmpeg.exe` |
+| `%LOCALAPPDATA%\SetWall\bin` | Installed programs, FFmpeg and FFprobe |
 | `%LOCALAPPDATA%\SetWall\Cache` | Converted MP4s, BMPs and temporary files |
 | `%LOCALAPPDATA%\SetWall\current.txt` | Last selection key |
 | `%LOCALAPPDATA%\SetWall\startup-initialized.txt` | Records that setup has applied its initial sign-in choice |

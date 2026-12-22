@@ -2,11 +2,13 @@
 #include "shared.h"
 #include "policy.h"
 #include "input_path.h"
+#include "conversion.h"
 #include <psapi.h>
 #include <wtsapi32.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <io.h>
+#include <conio.h>
 #include <fcntl.h>
 
 static wchar_t exe[MAX_PATH],bin[MAX_PATH],video[MAX_PATH],cache[MAX_PATH],selection[MAX_PATH];
@@ -53,11 +55,12 @@ static bool writeSelection(const wchar_t* key) {
     DeleteFileW(temp);
     return false;
 }
-static uint64_t fileKey(const wchar_t* path,const WIN32_FILE_ATTRIBUTE_DATA& a,bool hq) {
+static uint64_t fileKey(const wchar_t* path,const WIN32_FILE_ATTRIBUTE_DATA& a,
+                        media::Size box,media::Rate rate) {
     // Cache identity only. Include the output profile version and source metadata.
     uint64_t h=14695981039346656037ULL;
     auto add=[&](uint32_t x){h=(h^x)*1099511628211ULL;};
-    add(hq?3:2); // Standard keeps the original v1.2 cache keys.
+    add(4);add(box.w);add(box.h);add(rate.num);add(rate.den);
     for(;*path;path++)add(*path);
     add(a.nFileSizeLow);add(a.nFileSizeHigh);
     add(a.ftLastWriteTime.dwHighDateTime);add(a.ftLastWriteTime.dwLowDateTime);
@@ -67,14 +70,103 @@ static bool spawn(const wchar_t* app,wchar_t* command,DWORD flags,PROCESS_INFORM
     STARTUPINFOW si={};si.cb=sizeof(si);
     return CreateProcessW(app,command,nullptr,nullptr,FALSE,flags,nullptr,bin,&si,&pi)!=FALSE;
 }
-static const wchar_t filter[] =
-    L"fps=fps='if(gt(source_fps,0),min(source_fps,24),24)',scale=w='min(iw,1920)':h='min(ih,1080)':force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1";
+static const wchar_t probeCommand[]=
+    L"\"%ls\" -v error -protocol_whitelist file -select_streams V:0 "
+    L"-show_entries stream=width,height,avg_frame_rate,r_frame_rate:stream_side_data=rotation "
+    L"-of default=noprint_wrappers=1 -o \"%ls\" \"%ls\"";
 
-static const wchar_t filterHQ[] =
-    L"fps=fps='if(gt(source_fps,0),min(source_fps,24),24)',scale=w='min(iw,1920)':h='min(ih,1080)':force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos+accurate_rnd,setsar=1";
+// Use a unique, bounded metadata file. No shell, user tags, inherited handles or network.
+static bool inspectVideo(const wchar_t* path,media::Source& source) {
+    wchar_t ffprobe[MAX_PATH],temp[MAX_PATH],cmd[2048];
+    if(!fmt(ffprobe,L"%ls\\tools\\ffprobe.exe",bin) || !exists(ffprobe) ||
+       wcslen(cache)>MAX_PATH-14 || !GetTempFileNameW(cache,L"swp",0,temp))return false;
+    PROCESS_INFORMATION pi={};
+    DWORD code=1;
+    if(fmt(cmd,probeCommand,ffprobe,temp,path) &&
+       spawn(ffprobe,cmd,CREATE_NO_WINDOW|BELOW_NORMAL_PRIORITY_CLASS,pi)) {
+        CloseHandle(pi.hThread);
+        if(WaitForSingleObject(pi.hProcess,20000)==WAIT_OBJECT_0)
+            GetExitCodeProcess(pi.hProcess,&code);
+        else {TerminateProcess(pi.hProcess,1);WaitForSingleObject(pi.hProcess,500);}
+        CloseHandle(pi.hProcess);
+    }
+    bool ok=false;
+    if(!code) {
+        HANDLE f=CreateFileW(temp,GENERIC_READ,0,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+        if(f!=INVALID_HANDLE_VALUE) {
+            char data[2048]={};
+            DWORD len=0;
+            ok=ReadFile(f,data,sizeof(data),&len,nullptr) && len && len<sizeof(data)
+                && !memchr(data,0,len) && media::parseProbe(data,source);
+            CloseHandle(f);
+        }
+    }
+    DeleteFileW(temp);
+    return ok;
+}
 
-static const wchar_t standardEncode[]=L"-preset veryfast -crf 19";
-static const wchar_t hqEncode[]=L"-preset slow -crf 15 -refs 3";
+static void printRate(media::Rate rate) {
+    if(rate.num%rate.den)wprintf(L"%.3f fps",rate.fps());
+    else wprintf(L"%u fps",rate.num/rate.den);
+}
+
+static int pick(unsigned count) {
+    if(count==1) {wprintf(L"  (only choice)\n");return 0;}
+    wprintf(L"  [Q] Cancel\nPress a number: ");
+    fflush(stdout);
+    DWORD mode;
+    const bool console=GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE),&mode)!=FALSE;
+    for(;;) {
+        int key=console?_getch():getchar();
+        if(console && (key==0 || key==224)){_getch();continue;}
+        if(key=='\n'||key=='\r')continue;
+        int i=media::keyIndex(key,count);
+        if(i==-2){wprintf(L"\nCancelled. Your wallpaper is unchanged.\n");return -1;}
+        if(i>=0){wprintf(L"%d\n",i+1);return i;}
+        if(!console){error(L"Invalid choice. Your wallpaper is unchanged.");return -1;}
+        wprintf(L"\nChoose 1-%u or Q to cancel: ",count);
+        fflush(stdout);
+    }
+}
+
+static bool chooseProfile(media::Source source,media::Size& box,media::Rate& rate) {
+    media::Choices choices=media::choices(source);
+    wprintf(L"Source: %ux%u at ",source.size.w,source.size.h);
+    printRate(source.rate);
+    wprintf(L"\nFrame rate   ");
+    for(unsigned i=0;i<choices.rateCount;++i) {
+        if(choices.rateCount>1)wprintf(L"[%u] ",i+1);
+        printRate(choices.rates[i]);wprintf(L"  ");
+    }
+    int f=pick(choices.rateCount);
+    if(f<0)return false;
+    rate=choices.rates[f];
+    wprintf(L"Resolution   ");
+    for(unsigned i=0;i<choices.sizeCount;++i) {
+        auto size=choices.sizes[i];
+        if(choices.sizeCount>1)wprintf(L"[%u] ",i+1);
+        unsigned shortSide=size.w<size.h?size.w:size.h;
+        if(shortSide==720 || shortSide==1080 || shortSide==1440 || shortSide==2160)
+            wprintf(L"%up  ",shortSide);
+        else wprintf(L"%ux%u  ",size.w,size.h);
+    }
+    int s=pick(choices.sizeCount);
+    if(s<0)return false;
+    box=choices.sizes[s];
+    wprintf(L"High quality  |  up to %ux%u at ",box.w,box.h);
+    printRate(rate);
+    wprintf(L"  |  Lanczos, CRF 15, slow preset\n");
+    return true;
+}
+
+static const wchar_t encodeCommand[]=
+    L"\"%ls\" -hide_banner -loglevel error -stats -nostdin -y -xerror "
+    L"-filter_threads 2 -threads 2 -protocol_whitelist file -i \"%ls\" "
+    L"-map 0:V:0 -an -sn -dn -map_metadata -1 -map_chapters -1 "
+    L"-vf \"fps=fps=%u/%u,scale=w='min(iw,%u)':h='min(ih,%u)':"
+    L"force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos+accurate_rnd,setsar=1\" "
+    L"-c:v libx264 -preset slow -crf 15 -refs 3 -threads 2 -pix_fmt yuv420p "
+    L"-g 48 -movflags +faststart -abort_on empty_output \"%ls\"";
 
 // Resolve Windows' Downloads known folder only for import commands.
 // Keep Shell and COM libraries out of the long-lived monitor.
@@ -105,7 +197,7 @@ static bool downloadsDirectory(wchar_t (&dir)[MAX_PATH]) {
     return n && n<MAX_PATH && fmt(dir,L"%ls\\Downloads",home);
 }
 
-static bool prepare(const wchar_t* arg,wchar_t (&key)[17],bool hq) {
+static bool prepare(const wchar_t* arg,wchar_t (&key)[17]) {
     wchar_t path[MAX_PATH],out[MAX_PATH],temp[MAX_PATH],ff[MAX_PATH],cmd[4096];
     wchar_t downloads[MAX_PATH]={},candidate[MAX_PATH]={};
     bool simple=bareName(arg);
@@ -127,21 +219,24 @@ static bool prepare(const wchar_t* arg,wchar_t (&key)[17],bool hq) {
        _wcsicmp(ext,L".mov") && _wcsicmp(ext,L".webm") && _wcsicmp(ext,L".mkv"))) {
         error(L"Use MP4, M4V, MOV, MKV or WebM.");return false;
     }
-    if(!fmt(key,L"%016llx",fileKey(path,info,hq)) || !fmt(out,L"%ls\\%ls.mp4",cache,key) ||
+    media::Source source={};
+    if(!inspectVideo(path,source)) {
+        error(L"Cannot read the video size or frame rate. Check the file and run setwall doctor. Your wallpaper is unchanged.");
+        return false;
+    }
+    media::Size box={};
+    media::Rate rate={};
+    if(!chooseProfile(source,box,rate))return false;
+    if(!fmt(key,L"%016llx",fileKey(path,info,box,rate)) || !fmt(out,L"%ls\\%ls.mp4",cache,key) ||
        !fmt(temp,L"%ls\\%ls.part.mp4",cache,key) || !fmt(ff,L"%ls\\tools\\ffmpeg.exe",bin)){
         error(L"Cache path is too long.");return false;
     }
-    wprintf(hq?L"HQ  |  Lanczos, CRF 15, slow preset.\n":L"Standard  |  CRF 19, veryfast preset.\n");
     if(exists(out)){wprintf(L"Using cached video.\n");return true;}
     if(!exists(ff)){error(L"Missing ffmpeg.exe. Run Install.cmd again.");return false;}
     // All input names are passed directly to CreateProcess, never to a shell.
     // No network protocols, no audio, no extra tracks, no embedded chapters.
-    if(!fmt(cmd,L"\"%ls\" -hide_banner -loglevel error -stats -nostdin -y -xerror "
-        L"-filter_threads 2 -threads 2 -protocol_whitelist file -i \"%ls\" "
-        L"-map 0:V:0 -an -sn -dn -map_metadata -1 -map_chapters -1 -vf \"%ls\" "
-        L"-c:v libx264 %ls -threads 2 -pix_fmt yuv420p "
-        L"-g 48 -movflags +faststart -abort_on empty_output \"%ls\"",ff,path,hq?filterHQ:filter,hq?hqEncode:standardEncode,temp))return false;
-    wprintf(L"Preparing a silent H.264 copy (up to 1920x1080, 24 fps). Wait for completion.\n");
+    if(!fmt(cmd,encodeCommand,ff,path,rate.num,rate.den,box.w,box.h,temp))return false;
+    wprintf(L"Preparing a silent H.264 copy. Wait for completion.\n");
     fflush(stdout);
     PROCESS_INFORMATION pi={};
     if(!spawn(ff,cmd,BELOW_NORMAL_PRIORITY_CLASS,pi)) {
@@ -690,7 +785,17 @@ static int measure(bool benchmark,bool background=false) {
         wprintf(L"Working sets include shared pages. Excludes GPU memory, Windows compositor and this measuring command.\n");
     }
     wchar_t path[MAX_PATH];
-    if(readSelection(path))wprintf(L"Video: %ls\n",path);
+    if(readSelection(path)) {
+        // Identify the actual cached stream after sampling. Never add probe cost to playback.
+        media::Source clip={};
+        if(benchmark && inspectVideo(path,clip)) {
+            wprintf(L"Playback profile: %ux%u at ",clip.size.w,clip.size.h);
+            printRate(clip.rate);
+            wprintf(L" (%.2fx the pixels/sec of 1080p at 24 fps)\n",
+                double(clip.size.w)*clip.size.h*clip.rate.fps()/(1920.0*1080*24));
+        }
+        wprintf(L"Video: %ls\n",path);
+    }
     return 0;
 }
 // Edit only the installed bin directory entry in the current user's PATH.
@@ -763,6 +868,7 @@ static int doctor() {
     *sep=0;
     check(exe,L"setwall-video.exe");
     if(!check(exe,L"tools\\ffmpeg.exe"))wprintf(L"Run Install.cmd before importing a video.\n");
+    if(!check(exe,L"tools\\ffprobe.exe"))wprintf(L"Run Install.cmd to install the video inspector.\n");
     count=GetSystemDirectoryW(sys,MAX_PATH);
     if(!count || count>=MAX_PATH)return error(L"Cannot locate the Windows system directory.");
     bool media=check(sys,L"mfplat.dll");
@@ -787,7 +893,8 @@ static int doctor() {
 static int help() {
     wprintf(L"SetWall " SETWALL_VERSION L" for Windows 10/11 " SETWALL_ARCH L"  |  Primary screen  |  Silent loop\n"
             L"  setwall \"D:\\Wallpapers\\Sunset.mp4\"  Convert once and play\n"
-            L"  setwall hq \"Sunset.mp4\"          Higher-quality 1080p/24 maximum, separate cache\n"
+            L"  High quality by default. Choose frame rate and resolution with number keys.\n"
+            L"  24/30/60 fps and 720p/1080p/1440p/2160p, limited by your video. Q cancels.\n"
             L"  setwall forest.mp4                Search Downloads, then current folder\n"
             L"  setwall pause                     Unload video until resumed\n"
             L"  setwall resume                    Start last saved wallpaper\n"
@@ -818,9 +925,10 @@ int wmain(int argc,wchar_t** argv) {
         if(!_wcsicmp(argv[2],L"off"))return startup(false);
         return error(L"Use setwall startup on, off or status.");
     }
-    bool hq=is(L"hq");
-    if(hq && argc!=3)return error(L"Use setwall hq \"original video.mp4\"");
-    if(!hq && argc!=2){help();return error(L"Quote a file name containing spaces.");}
+    // Preserve the old command spelling as an alias, with one encoder for all imports.
+    const bool legacyAlias=is(L"hq");
+    if(legacyAlias && argc!=3)return error(L"Use setwall hq \"original video.mp4\"");
+    if(!legacyAlias && argc!=2){help();return error(L"Quote a file name containing spaces.");}
     if(is(L"--add-path"))return pathEntry(true);
     if(is(L"--remove-path"))return pathEntry(false);
     if(is(L"--watch"))return watch();
@@ -837,7 +945,7 @@ int wmain(int argc,wchar_t** argv) {
     HANDLE importing=CreateMutexW(nullptr,TRUE,L"Local\\SetWall.Import.99B61.v1");
     if(!importing || GetLastError()==ERROR_ALREADY_EXISTS)return error(L"Another conversion is running.");
     wchar_t key[17];
-    if(!prepare(argv[hq?2:1],key,hq))return 1;
+    if(!prepare(argv[legacyAlias?2:1],key))return 1;
     if(!writeSelection(key))return error(L"Cannot save selection.");
     return activate();
 }

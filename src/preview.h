@@ -21,6 +21,7 @@ static bool preparePreview(const wchar_t* file) {
     if(!fmt(temp,L"%ls.part",output) || !fmt(ff,L"%ls\\tools\\ffmpeg.exe",bin) || !exists(ff))return false;
     if(!fmt(command,L"\"%ls\" -hide_banner -loglevel error -nostdin -y -threads 1 "
         L"-protocol_whitelist file -i \"%ls\" -map 0:v:0 -an -sn -dn "
+        L"-vf \"scale=w='min(iw,1920)':h='min(ih,1080)':force_original_aspect_ratio=decrease:force_divisible_by=2\" "
         L"-frames:v 1 -c:v bmp -threads 1 -pix_fmt bgr24 -f image2 -update 1 \"%ls\"",ff,file,temp))return false;
     PROCESS_INFORMATION pi={};
     if(!spawn(ff,command,CREATE_NO_WINDOW|BELOW_NORMAL_PRIORITY_CLASS,pi))return false;
