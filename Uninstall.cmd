@@ -14,6 +14,7 @@ if errorlevel 1 goto fail
 "%SW_BIN%\setwall.exe" --remove-path
 if errorlevel 1 goto fail
 :cleanup
+del /q "%SW_BIN%\tools\ffprobe.exe" "%SW_BIN%\tools\ffprobe-new.exe" 2>nul
 del /q "%SW_BIN%\tools\ffmpeg.exe" "%SW_BIN%\tools\ffmpeg.exe.part" "%SW_BIN%\tools\ffmpeg-new.exe" 2>nul
 del /q "%SW_BIN%\setwall-video.exe" "%SW_BIN%\setwall.exe" 2>nul
 del /q "%SW_ROOT%\startup-initialized.txt" "%SW_ROOT%\current.txt" "%SW_ROOT%\current.txt.new" 2>nul
@@ -25,6 +26,7 @@ rmdir "%SW_ROOT%\Cache" 2>nul
 if exist "%SW_BIN%\setwall.exe" goto fail
 if exist "%SW_BIN%\setwall-video.exe" goto fail
 if exist "%SW_BIN%\tools\ffmpeg.exe" goto fail
+if exist "%SW_BIN%\tools\ffprobe.exe" goto fail
 echo SetWall removed. Reopen terminals to refresh PATH.
 pause
 (del /q "%SW_ROOT%\Uninstall.cmd" 2>nul & rmdir "%SW_ROOT%" 2>nul & exit /b 0)

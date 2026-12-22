@@ -20,7 +20,7 @@
 #else
 #error SetWall targets x64 and ARM64 only
 #endif
-#define SETWALL_VERSION L"1.5.0"
+#define SETWALL_VERSION L"1.6.0"
 constexpr wchar_t monitorClass[] = L"SetWall.Monitor.99B61.v1";
 constexpr wchar_t videoClass[] = L"SetWall.Video.99B61.v1";
 enum : UINT { Q_STATE=WM_APP+40, Q_PID, Q_ERROR, Q_LOAD, Q_PAUSE,

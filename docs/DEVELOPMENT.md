@@ -37,18 +37,26 @@ On Linux, use `python3 -m venv .venv` and `.venv/bin/python` in the remaining st
 
 The Windows package includes both architectures, the two setup scripts, documentation and `SHA256SUMS.txt`. The source package uses an explicit file list and excludes compiled executables. Add new source files and documents to the appropriate list in `package.py` before packaging.
 
-The public Windows download is a single ZIP. Optional integrity verification: run the following in PowerShell from the repository root (or adjust the path to your downloaded ZIP).
+The public Windows download is a single ZIP. To check the ZIP against this release, run the following in PowerShell from the repository root. Adjust the path if you saved it elsewhere.
 
 ```powershell
-Get-FileHash .\downloads\SetWall-v1.5.0-Windows.zip -Algorithm SHA256
+Get-FileHash .\downloads\SetWall-v1.6.0-Windows.zip -Algorithm SHA256
 ```
 
-Expected SHA-256 for the published `SetWall-v1.5.0-Windows.zip`:
+Expected SHA-256 for the published `SetWall-v1.6.0-Windows.zip` appears below.
 
 ```text
-5ee50720521fc0c6a89b0b26c6327fe15aefe94a424aba3925d305f17a293103
+dee6f9a079f557c0277cd074b8a0509364d22516ca0e6e9be8031388a8dd1882
 ```
 
 For a new version, update the version in `src/shared.h`, `src/setwall.rc`, `src/setwall.manifest`, `Install.cmd`, `package.py`, `test.py` and the docs. Rebuild, check the ZIP contents and update the download, this checksum and the download links in the README and user guide together. Keep personal videos, FFmpeg, credentials, local caches and test output outside the repository.
 
-Setup obtains FFmpeg separately from [Gyan](https://www.gyan.dev/ffmpeg/builds/) on x64 or [FFmpeg-Builds](https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/tag/latest) on ARM64. The installer checks downloaded archives against the provider's SHA-256 list. Local offline copies are supplied by the person installing SetWall. No FFmpeg binary is distributed in these packages.
+Setup obtains FFmpeg and FFprobe together from [Gyan](https://www.gyan.dev/ffmpeg/builds/) on x64 or [FFmpeg-Builds](https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/tag/latest) on ARM64. The installer checks downloaded archives against the provider's SHA-256 list. The explicit /offline setup mode uses local copies supplied by the person installing SetWall. No FFmpeg binary is distributed in these packages.
+
+## Publisher verification
+
+The 1.6.0 release is unsigned. A file hash detects a mismatch with a known release. Publisher verification requires a trusted code-signing identity.
+
+For a signed build, sign both SetWall executables in each architecture directory after building and before packaging. Use a trusted provider and a timestamp. Keep credentials and private keys out of the project. With the Windows SDK’s [SignTool](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool) on PATH, run `python package.py --require-signed`. This mode runs `signtool verify /pa /all` on all four executables and stops if verification fails. It performs verification only. It does not sign the files, authenticate the command scripts or guarantee a particular SmartScreen decision. A verified installer would also need a signed installer format and signing identity.
+
+Keep Windows security features enabled. For a suspected incorrect detection, collect the exact product, detection name and affected file before requesting [Microsoft’s analysis](https://www.microsoft.com/en-us/wdsi/filesubmission).
